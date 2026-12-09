@@ -62,10 +62,13 @@ type Options struct {
 	Modified     ModFilter `json:"modified"`
 	ModifyWindow *int      `json:"modifyWindow"` // nil = automatic
 	Delete       bool      `json:"delete"`
-	SkipSystem   bool      `json:"skipSystem"`
-	Excludes     []string  `json:"excludes"`
-	Notify       bool      `json:"notify,omitempty"`   // notify when a hand-started run finishes
-	Checksum     bool      `json:"checksum,omitempty"` // legacy (1.0)
+	// DeleteExcluded (needs Delete): excluded items stay on the source, but
+	// their copies at the destination are removed (rsync --delete-excluded).
+	DeleteExcluded bool     `json:"deleteExcluded"`
+	SkipSystem     bool     `json:"skipSystem"`
+	Excludes       []string `json:"excludes"`
+	Notify         bool     `json:"notify,omitempty"`   // notify when a hand-started run finishes
+	Checksum       bool     `json:"checksum,omitempty"` // legacy (1.0)
 }
 
 var sizeRe = regexp.MustCompile(`^\d+(\.\d+)?[KMG]$`)
@@ -118,6 +121,9 @@ func validateOptions(o *Options) error {
 	}
 	if o.ModifyWindow != nil && (*o.ModifyWindow < 0 || *o.ModifyWindow > 86400) {
 		return errors.New("Time tolerance must be 0–86400 seconds.")
+	}
+	if !o.Delete {
+		o.DeleteExcluded = false // only meaningful in Mirror mode
 	}
 	return nil
 }
@@ -243,6 +249,9 @@ func validatePair(j *Job) error {
 				return errors.New("Invalid NAS path.")
 			}
 			s.Path = filepath.Clean(s.Path)
+			if err := checkNASPath(s.Path); err != nil {
+				return err
+			}
 		}
 		if !seen[s.Path] {
 			seen[s.Path] = true
@@ -272,6 +281,9 @@ func validatePair(j *Job) error {
 			return errors.New("Invalid NAS path.")
 		}
 		j.Dest.Path = filepath.Clean(j.Dest.Path)
+		if err := checkNASPath(j.Dest.Path); err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -606,4 +618,24 @@ func driveIsJobs(d Drive, j *Job) bool {
 		return false
 	}
 	return true
+}
+
+// checkNASPath requires a NAS job path to sit inside a share or drive. A
+// destination may not exist yet, so the nearest existing parent is checked.
+func checkNASPath(p string) error {
+	q := p
+	for {
+		if _, err := os.Stat(q); err == nil {
+			break
+		}
+		parent := filepath.Dir(q)
+		if parent == q {
+			break
+		}
+		q = parent
+	}
+	if _, err := checkAllowed(q); err != nil {
+		return errors.New("NAS folders must be inside a NAS share or a USB drive: " + p)
+	}
+	return nil
 }

@@ -3,7 +3,7 @@
 # Requires: Go 1.22+, tar, gzip, md5sum.  Usage: ./build.sh
 set -e
 cd "$(dirname "$0")"
-VERSION="1.9.7-0028"
+VERSION="1.9.9-0031"
 ROOT="$PWD"
 OUT="$ROOT/dist"
 STAGE="$ROOT/build/stage"
@@ -16,7 +16,7 @@ cp build/icons/web_icon.png src/web/icon.png
 
 echo "==> Building binary"
 (cd src && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath \
-    -ldflags "-s -w -X main.version=${VERSION%-*}" -o "$STAGE/pkg/bin/usbsync" .)
+    -ldflags "-s -w -X main.version=${VERSION}" -o "$STAGE/pkg/bin/usbsync" .)
 
 echo "==> package.tgz"
 cp spk/ui/config "$STAGE/pkg/ui/config"

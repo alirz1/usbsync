@@ -28,7 +28,7 @@ import (
 var webFS embed.FS
 
 var (
-	version    = "1.9.7"
+	version    = "dev" // set by build.sh to the full version, e.g. 1.9.9-0031
 	dataDir    string
 	listenAddr string
 	noAuth     bool
@@ -70,6 +70,7 @@ func main() {
 	mux.HandleFunc("GET /api/jobs", auth(handleJobs))
 	mux.HandleFunc("POST /api/jobs", auth(handleSaveJob))
 	mux.HandleFunc("DELETE /api/jobs/{id}", auth(handleDeleteJob))
+	mux.HandleFunc("GET /api/jobs/{id}/commands", auth(handleRsyncCommands))
 	mux.HandleFunc("POST /api/run", auth(handleRun))
 	mux.HandleFunc("POST /api/cancel", auth(handleCancel))
 	mux.HandleFunc("POST /api/autorun/cancel", auth(handleCancelPending))

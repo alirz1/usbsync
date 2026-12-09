@@ -3,7 +3,8 @@
 Native Synology DSM 7 package (SPK) that rsyncs NAS shared folders to and from USB/eSATA drives.
 Built for the owner's SA6400 (x86_64 / epyc7002, DSM 7.x, Xpenology), but it works on any x86_64 DSM 7 box.
 
-- Current version: **1.9.7-0028**
+- Current version: **1.9.9-0031** (test build for performance work)
+- Reference version: **1.9.8-0029** (frozen copy in `reference-1.9.8-0029/`; the baseline for performance work)
 - Web UI: port **8765**, also opened from the DSM main menu as "USB Sync"
 
 Keep this file up to date with every release. It must be included in every source zip; `build.sh` does that automatically.
@@ -45,6 +46,8 @@ Keep this file up to date with every release. It must be included in every sourc
   | Custom exclude patterns | user patterns, one per line |
 
 - **Mirror.** Deletes extra files at the destination with `--delete`, during the sync.
+- **Get Rsync commands (Jobs tab).** Shows the plain rsync command(s) a saved job runs, so they can be run by hand on the NAS. Needs the job's drive to be connected. Date-filter jobs get a file list saved in `data/commands/`. The command builder in `src/rsynccmd.go` mirrors `execute()` in `runner.go`; keep them in step.
+- **Delete excluded items (off by default, Mirror only).** Adds `--delete-excluded`: excluded items (Exclude patterns and unticked items) stay on the source, and their copies at the destination are removed. Unreadable source folders are protected with `--filter=P` so they're never removed. Synology system folders follow the same rule when this is on.
   - **ON by default** (1.9.3+).
 - **"Send notification upon completion" checkbox.**
   - In the bottom action bar.
@@ -265,6 +268,8 @@ State-changing requests need the header `X-USBSync: 1` (CSRF guard).
 
 | Version | Changes |
 |---|---|
+| 1.9.9 | Test build: no pre-scan on real runs; real runs don't list unchanged files (counted from --stats); low priority (nice/ionice) is a setting, on by default. Preview unchanged. |
+| 1.9.8 | Delete excluded items from the destination (Rules, off by default, Mirror only). Adds `--delete-excluded`; unreadable source folders stay protected. |
 | 1.9.7 | Password-protected settings export: secrets encrypted with AES-256-GCM using a backup password. Import asks for the password, or imports without passwords. |
 | 1.9.6 | Global auto-eject with a saved DSM admin account. Per-job "Send notification upon completion" box. Lock-icon tooltip. Fixed stray vertical scroll arrows (drive bar and tab bar). Richer description and changelog in INFO. |
 | 1.9.5 | Notifications for syncs that finish with warnings ("Synced with warnings" switch). |

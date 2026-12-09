@@ -36,6 +36,10 @@ nav{display:flex;gap:2px;margin-left:8px}
 nav button{border:0;background:none;padding:7px 12px;border-radius:7px;cursor:pointer;color:var(--muted);font-weight:500}
 nav button:hover{background:var(--line2);color:var(--text)}
 nav button.on{background:var(--accent-weak);color:var(--accent)}
+/* Activity tab breathes while a sync is running, queued or about to start */
+@keyframes actFlash{0%,100%{background:none;color:var(--muted)}50%{background:var(--accent-weak);color:var(--accent)}}
+nav button.flash{animation:actFlash 2.8s ease-in-out infinite}
+@media (prefers-reduced-motion:reduce){nav button.flash{animation:none;background:var(--accent-weak);color:var(--accent)}}
 .spacer{flex:1}
 .pill{display:inline-flex;align-items:center;gap:6px;padding:3px 10px;border-radius:99px;font-size:12px;font-weight:500;background:var(--line2);color:var(--muted);white-space:nowrap}
 .pill.run{background:var(--accent-weak);color:var(--accent);cursor:pointer}
@@ -556,6 +560,7 @@ header{padding:8px 16px;gap:12px}
   </nav>
   <div class="spacer"></div>
   <span id="hdrRun" class="pill run hidden"></span>
+  <button class="btn sm danger hidden" id="hdrDont">Don't start</button>
   <span class="user" id="whoami"></span>
   <button class="linkbtn" id="logoutBtn">Sign out</button>
   <button class="iconbtn" id="settingsBtn" title="Settings"><svg class="i" style="width:18px;height:18px"><use href="#i-gear"/></svg></button>
@@ -658,7 +663,8 @@ header{padding:8px 16px;gap:12px}
               <label class="sw"><input type="checkbox" id="optSkip" checked><i></i><span>Skip Synology system folders</span></label>
               <label class="sw"><input type="checkbox" id="optUpdate"><i></i><span>Don't overwrite newer files at the destination</span></label>
               <label class="sw"><input type="checkbox" id="optExisting"><i></i><span>Only update files that already exist</span></label>
-              <label class="sw warnopt" id="optDeleteL"><input type="checkbox" id="optDelete" checked><i></i><span>Mirror: delete extra files at the destination</span></label>
+              <label class="sw warnopt" id="optDeleteL"><input type="checkbox" id="optDelete"><i></i><span>Mirror: delete extra files at the destination</span></label>
+              <label class="sw warnopt" id="optDelXL"><input type="checkbox" id="optDelX"><i></i><span>Delete excluded items from the destination</span></label>
             </div>
           </div>
           <div class="og">
@@ -862,6 +868,11 @@ function setTab(t) {
 }
 $$("nav button").forEach(b => b.onclick = () => setTab(b.dataset.tab));
 $("#hdrRun").onclick = () => setTab("activity");
+$("#hdrDont").onclick = e => {
+  e.stopPropagation();
+  const id = $("#hdrDont").dataset.id;
+  if (id) api("POST", "/api/autorun/cancel", {id}).then(() => { toast("Won't start"); pollStatus(); }).catch(err => toast(err.message, true));
+};
 
 /* ---------------- direction ---------------- */
 function setDir(d, keepSel = false) {
@@ -1332,6 +1343,7 @@ function readOptions() {
     compare: ($("input[name=cmp]:checked") || {}).value || "quick",
     update: $("#optUpdate").checked, existingOnly: $("#optExisting").checked,
     skipSystem: $("#optSkip").checked, delete: $("#optDelete").checked && mode === "any",
+    deleteExcluded: $("#optDelX").checked && $("#optDelete").checked && mode === "any",
     minSize: sz("#minSize", "#minUnit"), maxSize: sz("#maxSize", "#maxUnit"),
     modified: {mode, days: +$("#modDays").value || 0, since: $("#modSince").value},
     modifyWindow: $("#mwMode").value === "custom" ? Math.max(0, +$("#mwSecs").value || 0) : null,
@@ -1344,7 +1356,8 @@ function writeOptions(o) {
   const cmp = o.compare || (o.checksum ? "checksum" : "quick");
   $$("input[name=cmp]").forEach(r => r.checked = r.value === cmp);
   $("#optUpdate").checked = !!o.update; $("#optExisting").checked = !!o.existingOnly;
-  $("#optSkip").checked = o.skipSystem !== false; $("#optDelete").checked = o.delete === undefined ? true : !!o.delete;
+  $("#optSkip").checked = o.skipSystem !== false; $("#optDelete").checked = !!o.delete;
+  $("#optDelX").checked = !!o.deleteExcluded;
   [[o.minSize, "#minSize", "#minUnit"], [o.maxSize, "#maxSize", "#maxUnit"]].forEach(([v, n, u]) => { const [a, b] = splitSize(v); $(n).value = a; $(u).value = b; });
   const m = o.modified || {};
   $("#modMode").value = m.mode && m.mode !== "" ? m.mode : "any";
@@ -1378,13 +1391,16 @@ function syncRuleUI() {
   const dateF = mode !== "any";
   $("#optDeleteL").classList.toggle("disabled", dateF);
   $("#optDeleteL").title = dateF ? "Not available with a date filter" : "Files at the destination that no longer exist in the source are removed.";
+  const delOn = $("#optDelete").checked && !dateF;
+  $("#optDelXL").classList.toggle("disabled", !delOn);
+  $("#optDelXL").title = delOn ? "Excluded items stay on the source. Their copies at the destination are deleted. Off by default." : "Needs Mirror, and no date filter.";
   const cmp = ($("input[name=cmp]:checked") || {}).value;
   $("#optExisting").closest("label").classList.toggle("disabled", cmp === "name");
   if (cmp === "name") $("#optExisting").checked = false;
   $("#ruleErr").textContent = "";
   updateRuleSummary();
 }
-["#modMode", "#mwMode"].forEach(id => $(id).addEventListener("change", syncRuleUI));
+["#modMode", "#mwMode", "#optDelete"].forEach(id => $(id).addEventListener("change", syncRuleUI));
 $("#optPanel").addEventListener("input", updateRuleSummary);
 $("#optPanel").addEventListener("change", updateRuleSummary);
 $$("input[name=cmp]").forEach(r => r.addEventListener("change", syncRuleUI));
@@ -1400,6 +1416,7 @@ function critText(o, fs) {
   if (m.mode === "since") p.push("modified since " + m.since);
   if (o.modifyWindow != null) p.push(`±${o.modifyWindow}s`);
   if (o.delete) p.push("mirror");
+  if (o.delete && o.deleteExcluded) p.push("delete excluded at destination");
   const ex = o.excludes || [];
   if (ex.length) p.push("excluding " + (ex.length > 4 ? ex.slice(0, 4).join(", ") + ` +${ex.length - 4}` : ex.join(", ")));
   return p.join(" · ");
@@ -1568,6 +1585,7 @@ async function loadJobs() {
         </div>
       </div>
       <div class="btns">
+        <button class="btn sm" data-a="cmds" data-id="${j.id}" ${j.driveConnected ? "" : "disabled"} title="Show the rsync commands this job runs, to run by hand on the NAS">Get Rsync commands</button>
         <button class="btn sm" data-a="run" data-id="${j.id}" ${j.driveConnected ? "" : "disabled"}>${icon("play")}Run</button>
         <button class="btn sm" data-a="dry" data-id="${j.id}" ${j.driveConnected ? "" : "disabled"}>${icon("eye")}Preview</button>
         <button class="btn sm" data-a="edit" data-id="${j.id}">Edit</button>
@@ -1587,12 +1605,45 @@ async function jobAction(a, id) {
       if (a === "dry") openLive(r.id, r.jobName); else { toast("Started " + j.name); setTab("activity"); }
     }
     catch (e) { toast(e.message, true); }
+  } else if (a === "cmds") {
+    try { const r = await api("GET", "/api/jobs/" + id + "/commands"); rsyncCommandsModal(j.name, r.commands); }
+    catch (e) { toast(e.message, true); }
   } else if (a === "del") {
     if (!await confirmModal("Delete job?", `Delete the saved job <b>${esc(j.name)}</b>? Files are not touched.`, "Delete", true)) return;
     try { await api("DELETE", "/api/jobs/" + id); loadJobs(); } catch (e) { toast(e.message, true); }
   } else if (a === "edit") {
     await editJob(j);
   }
+}
+function copyWithTextarea(text) {
+  const ta = document.createElement("textarea");
+  ta.value = text; ta.setAttribute("readonly", ""); ta.style.position = "fixed"; ta.style.opacity = "0";
+  document.body.appendChild(ta); ta.select();
+  let ok = false;
+  try { ok = document.execCommand("copy"); } catch {}
+  ta.remove();
+  return ok;
+}
+function rsyncCommandsModal(name, text) {
+  const bg = modal(`<div class="modal wide"><h3>Rsync commands: ${esc(name)}</h3>
+    <div class="hint" style="margin-bottom:10px">Copy these into a terminal on the NAS (for example over SSH) to run the job by hand. They do the same as the saved job.</div>
+    <pre class="cmdbox" style="flex:1;overflow:auto;margin:0;padding:12px;background:var(--panel2);border:1px solid var(--line);border-radius:8px;font-size:12px;white-space:pre"></pre>
+    <div class="mbtns"><button class="btn" data-copy>Copy</button><button class="btn primary" data-close>Close</button></div></div>`);
+  $(".cmdbox", bg).textContent = text;
+  $("[data-close]", bg).onclick = () => bg.remove();
+  $("[data-copy]", bg).onclick = async () => {
+    let ok = false;
+    if (navigator.clipboard && window.isSecureContext) {
+      try { await navigator.clipboard.writeText(text); ok = true; } catch {}
+    }
+    if (!ok) ok = copyWithTextarea(text); // works on plain http, e.g. the NAS's LAN address
+    if (ok) toast("Copied");
+    else {
+      const pre = $(".cmdbox", bg), r = document.createRange();
+      r.selectNodeContents(pre); const sel = window.getSelection(); sel.removeAllRanges(); sel.addRange(r);
+      toast("Selected. Press Ctrl+C (or Cmd+C) to copy.");
+    }
+  };
 }
 async function editJob(j) {
   if (S.src.size || S.dst || S.pairs.length) await newDraft(); // keep what's in the current tab
@@ -1713,6 +1764,12 @@ function renderActivity() {
   }
   if (changed) renderSummary();
   lastRunning = now;
+  // Activity tab flashes while anything is going on; the header shows the next auto-start
+  const pendNow = st.pending || [];
+  $('nav button[data-tab="activity"]').classList.toggle("flash", S.tab !== "activity" && !!(running.length || pendNow.length || (st.queue || []).length));
+  const dont = $("#hdrDont");
+  if (pendNow.length) { dont.dataset.id = pendNow[0].id; dont.classList.remove("hidden"); }
+  else { dont.classList.add("hidden"); dont.dataset.id = ""; }
   if (S.tab !== "activity") return;
   $("#activeBox").innerHTML = running.length ? running.map(activeCard).join("") : `<div class="card hint">Nothing is running.</div>`;
   $$("[data-pause]").forEach(b => b.onclick = () => togglePause(b.dataset.pause, b.dataset.p === "1"));
@@ -2136,10 +2193,13 @@ $("#settingsBtn").onclick = async () => {
     <div class="hint" style="margin:2px 0 4px 44px">Runs the jobs you've marked “Run when … is plugged in”, after sending a notification. Turn off to pause this for all jobs.</div>
     <div class="field" style="margin:8px 0 0 44px"><label>Wait before starting</label>
       <div style="display:flex;align-items:center;gap:8px"><input type="number" id="setDelay" min="0" max="3600" step="1" style="width:110px"> <span class="hint">seconds (0–3600, default 60). Gives you time to cancel from Activity.</span></div></div>
+    <div class="sect">Performance</div>
+    <label class="sw"><input type="checkbox" id="setNice"><i></i><span>Run syncs at low priority</span></label>
+    <div class="hint" style="margin:2px 0 4px 44px">Keeps the NAS responsive during a sync. Turn off to let syncs use the NAS at full speed.</div>
     <div class="sect">Auto-eject</div>
     <label class="sw"><input type="checkbox" id="setEject"><i></i><span>Eject the USB drive when a sync finishes</span></label>
     <div class="hint" style="margin:2px 0 8px 44px">Applies to all jobs. Skipped for previews and cancelled runs, and while another job is still using or about to use the drive.</div>
-    <div class="hint" style="margin-bottom:8px">DSM only lets administrators eject drives, so auto-eject needs a DSM admin account. It's stored on the NAS like your Gmail password, included (encrypted) in settings exports, and also used by the Eject button.</div>
+    <div class="hint" style="margin-bottom:8px">DSM only lets administrators eject drives, so auto-eject needs a DSM admin account. It's stored on the NAS like your Gmail password, included (encrypted) in settings exports, and also used by the Eject button. The admin password and the trusted-device token are stored in plain text in settings.json on the NAS (readable only by the package user).</div>
     <div id="ejStatus" class="hint" style="margin-bottom:8px"></div>
     <div class="frow"><div class="field"><label>DSM admin username</label><input id="ejUser" autocomplete="off"></div>
       <div class="field"><label>Password</label><input id="ejPass" type="password" autocomplete="new-password"></div></div>
@@ -2170,7 +2230,7 @@ $("#settingsBtn").onclick = async () => {
   q("#eHost").value = em.host || "smtp.gmail.com"; q("#ePort").value = em.port || 587;
   q("#pOn").checked = !!pb.enabled;
   q("#pTok").placeholder = st.pushTokenSet ? "•••••••• saved — leave blank to keep" : "o.xxxxxxxxxxxxxxxx";
-  q("#setLogin").checked = st.requireLogin; q("#setPar").value = st.maxParallel || 3; q("#setAuto").checked = !st.autoRunOff; q("#setDelay").value = st.autoRunDelay != null ? st.autoRunDelay : 60;
+  q("#setLogin").checked = st.requireLogin; q("#setPar").value = st.maxParallel || 3; q("#setAuto").checked = !st.autoRunOff; q("#setDelay").value = st.autoRunDelay != null ? st.autoRunDelay : 60; q("#setNice").checked = st.lowPriority !== false;
   q("#setEject").checked = !!st.autoEject;
   const ejShow = () => {
     q("#ejStatus").innerHTML = st.ejectSet ? `${icon("lock")} Saved: <b>${esc(st.eject.user)}</b>${st.ejectTrusted ? " · trusted device (no two-factor code needed)" : ""}` : "No account saved yet.";
@@ -2283,7 +2343,7 @@ $("#settingsBtn").onclick = async () => {
   q("form").onsubmit = async e => {
     e.preventDefault(); q("#setErr").textContent = "";
     try {
-      await api("POST", "/api/settings", {requireLogin: q("#setLogin").checked, maxParallel: +q("#setPar").value, autoRunOff: !q("#setAuto").checked, autoRunDelay: Math.max(0, Math.min(3600, Math.round(+q("#setDelay").value || 0))), autoEject: q("#setEject").checked, notify: notifyForm()});
+      await api("POST", "/api/settings", {requireLogin: q("#setLogin").checked, maxParallel: +q("#setPar").value, autoRunOff: !q("#setAuto").checked, autoRunDelay: Math.max(0, Math.min(3600, Math.round(+q("#setDelay").value || 0))), autoEject: q("#setEject").checked, lowPriority: q("#setNice").checked, notify: notifyForm()});
       bg.remove(); toast("Settings saved"); boot().catch(() => showLogin());
     } catch (err) { q("#setErr").textContent = err.message; }
   };

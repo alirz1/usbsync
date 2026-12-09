@@ -466,6 +466,7 @@ var (
 	progRe  = regexp.MustCompile(`^\s*([\d,]+)\s+(\d+)%\s+(\S+/s)\s+(\d+:\d{2}:\d{2})(?:\s+\(xfr#(\d+),\s*(?:to|ir)-chk=(\d+)/(\d+)\))?\s*$`)
 	itemRe  = regexp.MustCompile(`^(\*deleting|[<>ch.*][fdLDS].{9}) +([\d,]+) (.+)$`)
 	statRe  = regexp.MustCompile(`^(Number of regular files transferred|Total transferred file size): ([\d,]+)`)
+	seenRe  = regexp.MustCompile(`^Number of files: [\d,]+ \(reg: ([\d,]+)`)
 	digitRe = regexp.MustCompile(`[^\d]`)
 	errRe   = regexp.MustCompile(`(?i)^rsync(: | error:)|permission denied|no space left|input/output error|failed to|cannot `)
 )
@@ -637,6 +638,9 @@ func criteriaText(o Options, fstype string) string {
 	}
 	if o.Delete {
 		p = append(p, "mirror (delete extras)")
+	}
+	if o.Delete && o.DeleteExcluded {
+		p = append(p, "delete excluded items at destination")
 	}
 	return strings.Join(p, " · ")
 }
@@ -877,10 +881,18 @@ func (r *Runner) execute(run *Run) {
 	if !timesOK {
 		timesFlag = "-r"
 	}
-	base := []string{timesFlag, "-ii", "--out-format=%i %l %n", "--info=progress2", "--stats"}
+	// The preview lists every file (-ii) so it can show unchanged ones. A real
+	// run only reports what it copies or deletes; unchanged files are counted
+	// from rsync's --stats totals. Much less output to parse on big folders.
+	base := []string{timesFlag, "--info=progress2", "--stats"}
+	if run.DryRun {
+		base = append(base, "-ii", "--out-format=%i %l %n")
+	} else {
+		base = append(base, "--out-format=%i %l %n")
+	}
 	if !run.DryRun && compareMode(o) == "checksum" {
-		// no pre-scan in checksum mode, so rsync's own % is shown; it needs
-		// the full file list up front to be meaningful
+		// checksum mode: rsync's own % is shown; it needs the full file
+		// list up front to be meaningful
 		base = append(base, "--no-inc-recursive")
 	}
 	if rsyncAtLeast(rsyncBin, 3, 1) {
@@ -896,6 +908,11 @@ func (r *Runner) execute(run *Run) {
 	base = append(base, criteriaArgs(o, drive.FSType)...)
 	if o.Delete {
 		base = append(base, "--delete")
+	}
+	if o.Delete && o.DeleteExcluded {
+		// excluded items stay on the source; their destination copies go.
+		// Unreadable source folders are protected below so they survive.
+		base = append(base, "--delete-excluded")
 	}
 	if o.SkipSystem {
 		// "-p" = perishable: still excluded everywhere, but ignored inside a
@@ -957,6 +974,10 @@ func (r *Runner) execute(run *Run) {
 							rel, _ := filepath.Rel(root(src), d)
 							rel = filepath.ToSlash(rel)
 							args = append(args, "--exclude=/"+rsyncLiteral(rel))
+							if o.DeleteExcluded {
+								// --delete-excluded would remove these copies; protect them
+								args = append(args, "--filter=P /"+rsyncLiteral(rel), "--filter=P /"+rsyncLiteral(rel)+"/***")
+							}
 							shown = append(shown, rel)
 							break
 						}
@@ -1031,6 +1052,7 @@ func (r *Runner) execute(run *Run) {
 		}
 	}
 
+	var passSeen int64 // regular files rsync saw in the current pass (from --stats)
 	onLine := func(line string) {
 		if m := progRe.FindStringSubmatch(line); m != nil {
 			r.update(func() {
@@ -1134,11 +1156,18 @@ func (r *Runner) execute(run *Run) {
 			}
 			return
 		}
+		if m := seenRe.FindStringSubmatch(line); m != nil {
+			passSeen = atoi64(m[1]) // --stats lists this first, then the transferred count
+		}
 		if m := statRe.FindStringSubmatch(line); m != nil {
 			n := atoi64(m[2])
 			r.update(func() {
 				if strings.HasPrefix(m[1], "Number") {
 					run.FilesXfer += n
+					if !run.DryRun && passSeen > n {
+						run.Unchanged += int(passSeen - n) // seen but not copied
+					}
+					passSeen = 0
 				} else {
 					run.BytesXfer += n
 				}
@@ -1185,33 +1214,9 @@ func (r *Runner) execute(run *Run) {
 		}
 	}
 
-	// Quick scan (a dry run) so progress can be measured against what
-	// actually needs copying. Skipped for checksum mode, where it would read
-	// every file twice.
-	if !run.DryRun && compareMode(o) != "checksum" {
-		r.update(func() { run.Phase = "scanning" })
-		logf("Scanning to work out how much needs copying…")
-		scanLine := func(line string) {
-			if m := itemRe.FindStringSubmatch(line); m != nil {
-				st, _ := classify(m[1])
-				r.update(func() {
-					run.Scanned++
-					if st == "new" || st == "update" {
-						run.ToCopyFiles++
-						run.ToCopyBytes += atoi64(m[2])
-					}
-				})
-			}
-		}
-		for _, p := range passes {
-			if run.cancelled || (p.listFile != "" && p.count == 0) {
-				continue
-			}
-			r.runRsync(run, rsyncBin, passArgs(p, "--dry-run"), logf, scanLine)
-		}
-		_ = dest
-		logf("Scan: %d file(s), %s to copy", run.ToCopyFiles, humanBytes(run.ToCopyBytes))
-	}
+	// No pre-scan: rsync's own progress numbers drive the progress bar (the
+	// same fallback checksum mode always used). The preview is the scan.
+	_ = dest
 	r.update(func() { run.Phase, run.EtaSecs = "copying", -1 })
 	copyStart = time.Now()
 	stopWatch := make(chan struct{})
@@ -1301,11 +1306,13 @@ func (r *Runner) execute(run *Run) {
 
 func (r *Runner) runRsync(run *Run, bin string, args []string, logf func(string, ...any), onLine func(string)) int {
 	full := append([]string{bin}, args...)
-	if ionice, e := exec.LookPath("ionice"); e == nil {
-		full = append([]string{ionice, "-c2", "-n7"}, full...)
-	}
-	if nice, e := exec.LookPath("nice"); e == nil {
-		full = append([]string{nice, "-n", "10"}, full...)
+	if lowPriorityOn() {
+		if ionice, e := exec.LookPath("ionice"); e == nil {
+			full = append([]string{ionice, "-c2", "-n7"}, full...)
+		}
+		if nice, e := exec.LookPath("nice"); e == nil {
+			full = append([]string{nice, "-n", "10"}, full...)
+		}
 	}
 	logf("Command: %s", strings.Join(full, " "))
 
@@ -1745,4 +1752,10 @@ func unreadableDirs(pp pairPaths, drive *Drive, skipSystem bool) ([]string, int)
 		})
 	}
 	return bad, more
+}
+
+// lowPriorityOn reports whether rsync runs under nice/ionice (default: yes).
+func lowPriorityOn() bool {
+	s := getSettings()
+	return s.LowPriority == nil || *s.LowPriority
 }

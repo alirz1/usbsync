@@ -19,7 +19,10 @@ type Settings struct {
 	// PermBannerDismissed hides the "some folders are locked" note for good.
 	PermBannerDismissed bool `json:"permBannerDismissed"`
 	// MaxParallel: how many syncs may run at the same time (default 3).
-	MaxParallel int            `json:"maxParallel"`
+	MaxParallel int `json:"maxParallel"`
+	// LowPriority (nil = on): run rsync under nice/ionice so the NAS stays
+	// responsive. Off lets syncs use the NAS at full speed.
+	LowPriority *bool          `json:"lowPriority,omitempty"`
 	Notify      NotifySettings `json:"notify"`
 	// AutoRunOff disables "run when the drive is plugged in" for all jobs.
 	AutoRunOff bool `json:"autoRunOff"`
@@ -70,6 +73,8 @@ var (
 )
 
 func loadSettings() {
+	// New installs require a DSM sign-in. An existing settings.json keeps its saved value.
+	settings.RequireLogin = true
 	settings.Notify.OnSuccess, settings.Notify.OnFailure, settings.Notify.OnWarning = true, true, true
 	settings.Notify.Email.Host, settings.Notify.Email.Port = "smtp.gmail.com", 587
 	b, err := os.ReadFile(filepath.Join(dataDir, "settings.json"))
