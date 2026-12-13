@@ -12,9 +12,10 @@ import (
 
 // Settings are stored in settings.json in the data directory.
 type Settings struct {
-	// RequireLogin: when false (the default), devices on the local network,
-	// VPN/Tailscale ranges and localhost use the app without signing in.
-	// Requests from public addresses always need a DSM sign-in.
+	// RequireLogin: true by default (see loadSettings). When set to false,
+	// devices on the local network, VPN/Tailscale ranges and localhost use the
+	// app without signing in. Requests from public addresses always need a DSM
+	// sign-in.
 	RequireLogin bool `json:"requireLogin"`
 	// PermBannerDismissed hides the "some folders are locked" note for good.
 	PermBannerDismissed bool `json:"permBannerDismissed"`
