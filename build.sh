@@ -3,7 +3,7 @@
 # Requires: Go 1.22+, tar, gzip, md5sum.  Usage: ./build.sh
 set -e
 cd "$(dirname "$0")"
-VERSION="1.9.9-0031"
+VERSION="1.9.10-0032"
 ROOT="$PWD"
 OUT="$ROOT/dist"
 STAGE="$ROOT/build/stage"

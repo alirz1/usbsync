@@ -43,7 +43,7 @@ func envOr(k, d string) string {
 
 func main() {
 	flag.StringVar(&dataDir, "data", envOr("SYNOPKG_PKGVAR", "./data"), "data directory")
-	flag.StringVar(&listenAddr, "listen", envOr("USBSYNC_LISTEN", ":8765"), "listen address")
+	flag.StringVar(&listenAddr, "listen", envOr("USBSYNC_LISTEN", ":8765"), "listen address: host:port, or unix:/path/to/socket behind a reverse proxy (DSM's nginx)")
 	flag.BoolVar(&noAuth, "noauth", false, "disable sign-in (testing only)")
 	flag.Parse()
 
@@ -101,10 +101,41 @@ func main() {
 		srv.Close()
 	}()
 
-	log.Printf("USB Sync %s listening on %s (data: %s)", version, listenAddr, dataDir)
-	if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+	ln, err := listen(listenAddr)
+	if err != nil {
 		log.Fatal(err)
 	}
+	log.Printf("USB Sync %s listening on %s (data: %s)", version, listenAddr, dataDir)
+	if err := srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		log.Fatal(err)
+	}
+}
+
+// behindProxy is true when USB Sync listens on a unix socket. Only the
+// reverse proxy in front of it (DSM's nginx) can connect there, so the client
+// address and scheme it reports (X-Real-IP, X-Forwarded-Proto) are trusted.
+// On a TCP listener these headers are never trusted.
+var behindProxy bool
+
+// listen opens a TCP listener for "host:port", or a unix socket for
+// "unix:/path". The socket is created with mode 0660: the package user and
+// its group (http, DSM's nginx) can connect, nobody else.
+func listen(addr string) (net.Listener, error) {
+	path, ok := strings.CutPrefix(addr, "unix:")
+	if !ok {
+		return net.Listen("tcp", addr)
+	}
+	behindProxy = true
+	os.Remove(path) // stale socket from an earlier run
+	ln, err := net.Listen("unix", path)
+	if err != nil {
+		return nil, err
+	}
+	if err := os.Chmod(path, 0o660); err != nil {
+		ln.Close()
+		return nil, err
+	}
+	return ln, nil
 }
 
 func headers(h http.Handler) http.Handler {
@@ -200,12 +231,39 @@ var (
 	fails  = map[string][]time.Time{}
 )
 
+// clientIP is the address of the browser. Behind the reverse proxy it is the
+// X-Real-IP the proxy sets (DSM's nginx overwrites it with the address the
+// connection came from, so a client cannot choose it); X-Forwarded-For is not
+// used, since it carries whatever the client sent. Without the proxy it is
+// the address of the connection itself.
 func clientIP(r *http.Request) string {
+	if behindProxy {
+		if ip := net.ParseIP(strings.TrimSpace(r.Header.Get("X-Real-IP"))); ip != nil {
+			return ip.String()
+		}
+		return ""
+	}
 	h, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
 		return r.RemoteAddr
 	}
 	return h
+}
+
+// isHTTPS: the browser talks to us over TLS, directly or through the proxy.
+func isHTTPS(r *http.Request) bool {
+	return r.TLS != nil || (behindProxy && r.Header.Get("X-Forwarded-Proto") == "https")
+}
+
+// cookiePath scopes the session cookie to the path the proxy serves us under
+// (X-Forwarded-Prefix, e.g. /usbsync), so it is not sent to the rest of DSM.
+func cookiePath(r *http.Request) string {
+	if behindProxy {
+		if p := strings.TrimSuffix(r.Header.Get("X-Forwarded-Prefix"), "/"); strings.HasPrefix(p, "/") && !strings.ContainsAny(p, " ;,\"\\") {
+			return p + "/"
+		}
+	}
+	return "/"
 }
 
 func tooManyFailures(ip string) bool {
@@ -269,8 +327,8 @@ func handleLogin(w http.ResponseWriter, r *http.Request) {
 	sessions[tok] = &session{user: req.User, exp: time.Now().Add(12 * time.Hour)}
 	sessMu.Unlock()
 	http.SetCookie(w, &http.Cookie{
-		Name: cookieName, Value: tok, Path: "/", HttpOnly: true,
-		SameSite: http.SameSiteStrictMode, Secure: r.TLS != nil,
+		Name: cookieName, Value: tok, Path: cookiePath(r), HttpOnly: true,
+		SameSite: http.SameSiteStrictMode, Secure: isHTTPS(r),
 	})
 	writeJSON(w, http.StatusOK, map[string]any{"user": req.User})
 }
@@ -281,7 +339,7 @@ func handleLogout(w http.ResponseWriter, r *http.Request) {
 		delete(sessions, c.Value)
 		sessMu.Unlock()
 	}
-	http.SetCookie(w, &http.Cookie{Name: cookieName, Value: "", Path: "/", MaxAge: -1})
+	http.SetCookie(w, &http.Cookie{Name: cookieName, Value: "", Path: cookiePath(r), MaxAge: -1, HttpOnly: true, SameSite: http.SameSiteStrictMode, Secure: isHTTPS(r)})
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 

@@ -3,7 +3,7 @@
 Native Synology DSM 7 package (SPK) that rsyncs NAS shared folders to and from USB/eSATA drives.
 Built for the owner's SA6400 (x86_64 / epyc7002, DSM 7.x, Xpenology), but it works on any x86_64 DSM 7 box.
 
-- Current version: **1.9.9-0031** (test build for performance work)
+- Current version: **1.9.10-0032**
 - Reference version: **1.9.8-0029** (frozen copy in `reference-1.9.8-0029/`; the baseline for performance work)
 - Web UI: port **8765**, also opened from the DSM main menu as "USB Sync"
 
@@ -268,6 +268,7 @@ State-changing requests need the header `X-USBSync: 1` (CSRF guard).
 
 | Version | Changes |
 |---|---|
+| 1.9.10 | `-listen unix:/path` serves the UI on a unix socket behind DSM's nginx (SynoCommunity package: https://<nas>:5001/usbsync/). Behind the proxy the client address is X-Real-IP only (X-Forwarded-For is ignored), the cookie is Secure when nginx reports https and is scoped to the proxy prefix. On TCP, proxied requests never count as local. The UI uses relative `api/` paths. RequireLogin comment fixed (default true). |
 | 1.9.9 | Test build: no pre-scan on real runs; real runs don't list unchanged files (counted from --stats); low priority (nice/ionice) is a setting, on by default. Preview unchanged. |
 | 1.9.8 | Delete excluded items from the destination (Rules, off by default, Mirror only). Adds `--delete-excluded`; unreadable source folders stay protected. |
 | 1.9.7 | Password-protected settings export: secrets encrypted with AES-256-GCM using a backup password. Import asks for the password, or imports without passwords. |

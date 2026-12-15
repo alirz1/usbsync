@@ -134,24 +134,17 @@ func isPrivateIP(s string) bool {
 	return false
 }
 
-// isLocalRequest decides whether a request comes from the local network.
-// A direct client is judged by its own address. If the direct client is
-// this machine (e.g. DSM's reverse proxy), the proxy's X-Forwarded-For entry
-// for the real client is used instead.
+// isLocalRequest decides whether a request comes from the local network
+// (used for the RequireLogin=false exemption). The address is clientIP(r):
+// behind DSM's nginx that is the X-Real-IP nginx sets, and a request without
+// it is never local. On a TCP listener a request that went through some other
+// proxy on this machine (it carries X-Forwarded-For or X-Real-IP) is not
+// local either, because the real client is unknown.
 func isLocalRequest(r *http.Request) bool {
-	ip := clientIP(r)
-	if !isPrivateIP(ip) {
+	if !behindProxy && (r.Header.Get("X-Forwarded-For") != "" || r.Header.Get("X-Real-IP") != "") {
 		return false
 	}
-	if p := net.ParseIP(ip); p != nil && p.IsLoopback() {
-		for _, h := range []string{"X-Forwarded-For", "X-Real-IP"} {
-			if v := r.Header.Get(h); v != "" {
-				parts := strings.Split(v, ",")
-				return isPrivateIP(parts[len(parts)-1])
-			}
-		}
-	}
-	return true
+	return isPrivateIP(clientIP(r))
 }
 
 func handleGetSettings(w http.ResponseWriter, r *http.Request) {

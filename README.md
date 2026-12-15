@@ -8,7 +8,7 @@ Left pane: NAS shared folders. Right pane: attached USB/eSATA drive(s). Copy NAS
 2. Package Center › Manual Install › choose `USBSync-1.0.0-0001-x86_64.spk`.
 3. Grant access: Control Panel › Shared Folder › edit each share you want to sync (and `usbshare1` etc.)
    › Permissions › "System internal user" › `USBSync` › Read/Write.
-4. Open "USB Sync" from the DSM main menu (or http://<nas>:8765) and sign in with a DSM admin account.
+4. Open "USB Sync" from the DSM main menu and sign in with a DSM admin account. The SynoCommunity package serves it through DSM's own HTTPS server at https://<nas>:5001/usbsync/ (the binary listens on a unix socket); the standalone build in this repo still listens on http://<nas>:8765.
 
 ## Notes
 - Runs as the unprivileged `USBSync` package user (DSM 7 rule), so ownership/ACLs are not copied;
