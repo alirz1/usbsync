@@ -5,7 +5,8 @@ Built for the owner's SA6400 (x86_64 / epyc7002, DSM 7.x, Xpenology), but it wor
 
 - Current version: **1.9.10-0032**
 - Reference version: **1.9.8-0029** (frozen copy in `reference-1.9.8-0029/`; the baseline for performance work)
-- Web UI: port **8765**, also opened from the DSM main menu as "USB Sync"
+- Web UI (SynoCommunity package): DSM 7.2+ https://<nas>:5001/usbsync/ through DSM's nginx (unix socket); DSM 7.0/7.1 https://<nas>:8765/ with a self-signed certificate. Opened from the DSM main menu as "USB Sync".
+- Web UI (standalone `build.sh` package): http port **8765**
 
 Keep this file up to date with every release. It must be included in every source zip; `build.sh` does that automatically.
 
@@ -258,6 +259,8 @@ State-changing requests need the header `X-USBSync: 1` (CSRF guard).
 
   ```
   USBSYNC_TEST_VOLUMES=<dir> USBSYNC_TEST_DRIVES=<dir>[,…] ./usbsync -listen 127.0.0.1:8765 -data ./data [-noauth]
+  # behind a reverse proxy: -listen unix:/path/usbsync.sock   (trusts X-Real-IP / X-Forwarded-Proto / X-Forwarded-Prefix)
+  # HTTPS directly:         -listen :8765 -tls-dir ./data/tls
   ```
 
   - Other test hooks: `USBSYNC_TEST_SYSFS`, `USBSYNC_TEST_FSTYPE`, `USBSYNC_TEST_NOTIMES`, `USBSYNC_PUSHBULLET_URL`.
@@ -268,7 +271,7 @@ State-changing requests need the header `X-USBSync: 1` (CSRF guard).
 
 | Version | Changes |
 |---|---|
-| 1.9.10 | `-listen unix:/path` serves the UI on a unix socket behind DSM's nginx (SynoCommunity package: https://<nas>:5001/usbsync/). Behind the proxy the client address is X-Real-IP only (X-Forwarded-For is ignored), the cookie is Secure when nginx reports https and is scoped to the proxy prefix. On TCP, proxied requests never count as local. The UI uses relative `api/` paths. RequireLogin comment fixed (default true). |
+| 1.9.10 | `-listen unix:/path` serves the UI on a unix socket behind DSM's nginx (SynoCommunity package: https://<nas>:5001/usbsync/). Behind the proxy the client address is X-Real-IP only (X-Forwarded-For is ignored), the cookie is Secure when nginx reports https and is scoped to the proxy prefix. On TCP, proxied requests never count as local. The UI uses relative `api/` paths. `-tls-dir DIR` serves HTTPS on the TCP address with DIR/cert.pem + key.pem (self-signed pair created if missing), used on DSM 7.0/7.1. RequireLogin comment fixed (default true). |
 | 1.9.9 | Test build: no pre-scan on real runs; real runs don't list unchanged files (counted from --stats); low priority (nice/ionice) is a setting, on by default. Preview unchanged. |
 | 1.9.8 | Delete excluded items from the destination (Rules, off by default, Mirror only). Adds `--delete-excluded`; unreadable source folders stay protected. |
 | 1.9.7 | Password-protected settings export: secrets encrypted with AES-256-GCM using a backup password. Import asks for the password, or imports without passwords. |
