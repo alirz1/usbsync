@@ -32,6 +32,7 @@ var (
 	dataDir    string
 	listenAddr string
 	noAuth     bool
+	tlsDir     string
 )
 
 func envOr(k, d string) string {
@@ -45,6 +46,7 @@ func main() {
 	flag.StringVar(&dataDir, "data", envOr("SYNOPKG_PKGVAR", "./data"), "data directory")
 	flag.StringVar(&listenAddr, "listen", envOr("USBSYNC_LISTEN", ":8765"), "listen address: host:port, or unix:/path/to/socket behind a reverse proxy (DSM's nginx)")
 	flag.BoolVar(&noAuth, "noauth", false, "disable sign-in (testing only)")
+	flag.StringVar(&tlsDir, "tls-dir", "", "serve HTTPS on the TCP listen address with cert.pem/key.pem from this directory (a self-signed pair is created if missing)")
 	flag.Parse()
 
 	if err := os.MkdirAll(filepath.Join(dataDir, "logs"), 0o755); err != nil {
@@ -104,6 +106,18 @@ func main() {
 	ln, err := listen(listenAddr)
 	if err != nil {
 		log.Fatal(err)
+	}
+	if tlsDir != "" && !behindProxy {
+		cert, key, err := ensureCert(tlsDir)
+		if err != nil {
+			log.Fatal(err)
+		}
+		log.Printf("USB Sync %s listening on https://%s (data: %s)", version, listenAddr, dataDir)
+		err = srv.ServeTLS(ln, cert, key)
+		if err != nil && !errors.Is(err, http.ErrServerClosed) {
+			log.Fatal(err)
+		}
+		return
 	}
 	log.Printf("USB Sync %s listening on %s (data: %s)", version, listenAddr, dataDir)
 	if err := srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
