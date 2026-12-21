@@ -1727,7 +1727,7 @@ function activeCard(a) {
     <div class="stats"><span><b>${a.percent}%</b></span>
       <span><b>${fmtBytes(a.bytes)}</b>${known ? ` of ${fmtBytes(a.toCopyBytes)}` : ""} ${a.dryRun ? "checked" : "copied"}</span>
       ${files}${speed ? `<span><b>${esc(speed)}</b></span>` : ""}
-      ${a.paused ? '<span class="hint">Paused — press Resume to continue where it stopped</span>' : idle ? `<span class="hint">Checking files — nothing new to copy for ${a.idleSecs}s${a.readRate > 1e5 ? `, reading ${fmtBytes(a.readRate)}/s` : " (disk looks idle)"}</span>` : known ? `<span>${fmtEta(a.etaSecs)}</span>` : a.eta ? `<span>ETA <b>${esc(a.eta)}</b></span>` : ""}
+      ${a.paused ? '<span class="hint">Paused — press Resume to continue where it stopped</span>' : idle ? `<span class="hint">Checking files — nothing new to copy for ${a.idleSecs}s${a.readRate > 1e5 ? `, reading ${fmtBytes(a.readRate)}/s` : " (comparing or deleting; this is slow on NTFS/exFAT drives)"}</span>` : known ? `<span>${fmtEta(a.etaSecs)}</span>` : a.eta ? `<span>ETA <b>${esc(a.eta)}</b></span>` : ""}
       ${!known && !a.dryRun ? `<span class="hint">(overall % is approximate: the total isn't known in advance)</span>` : ""}</div>
     ${a.current ? `<div class="curfile"><div class="cur">${esc(a.current)}</div>
       ${a.curSize > 1048576 ? `<div class="prog small"><i style="width:${curPct}%"></i></div><div class="hint">${fmtBytes(a.curDone)} of ${fmtBytes(a.curSize)} · ${curPct}%</div>` : ""}</div>` : ""}
