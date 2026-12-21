@@ -1076,9 +1076,15 @@ func (r *Runner) execute(run *Run) {
 	}
 
 	var passSeen int64 // regular files rsync saw in the current pass (from --stats)
+	var lastProg string
 	onLine := func(line string) {
 		if m := progRe.FindStringSubmatch(line); m != nil {
 			r.update(func() {
+				// rsync repeats "0 100% 0.00kB/s 0:00:00" lines while it only checks
+				// files; count it as activity only when the numbers actually move.
+				if key := m[1] + "/" + m[5] + "/" + m[6] + "/" + m[7]; key != lastProg {
+					lastProg, run.lastLine = key, time.Now()
+				}
 				progressLines++
 				passBytes := atoi64(m[1])
 				lastPassBytes = passBytes
@@ -1120,6 +1126,7 @@ func (r *Runner) execute(run *Run) {
 			})
 			return
 		}
+		r.update(func() { run.lastLine = time.Now() }) // any other output is activity
 		if m := itemRe.FindStringSubmatch(line); m != nil {
 			status, reasons := classify(m[1])
 			size, raw := atoi64(m[2]), m[3]
@@ -1393,7 +1400,6 @@ func (r *Runner) runRsync(run *Run, bin string, args []string, logf func(string,
 		sc.Split(splitCRLF)
 		for sc.Scan() {
 			if line := sc.Text(); strings.TrimSpace(line) != "" {
-				r.update(func() { run.lastLine = time.Now() })
 				onLine(line)
 			}
 		}
