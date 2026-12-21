@@ -1100,11 +1100,14 @@ func (r *Runner) execute(run *Run) {
 				} else {
 					// no pre-scan (checksum mode): fall back to rsync's numbers
 					run.Bytes = max(run.Bytes, passBase+passBytes)
-					// rsync's own % only counts bytes copied, so it sits still while
-					// unchanged files are compared. Files checked (to-chk) keeps moving;
-					// use whichever is further along, spread over the parts of the run.
+					// rsync's own % is bytes copied divided by the size of ALL files, unchanged
+					// ones included, so it stalls far below 100% once the changed files
+					// are done. Files checked (to-chk) keeps moving; use whichever is further
+					// along, spread over the parts of the run.
 					frac := float64(atoi64(m[2])) / 100
-					if m[6] != "" && run.Total > 0 {
+					// ir-chk (incremental scan) counts only the part of the tree found
+					// so far, so only the final to-chk numbers are a fair fraction
+					if m[6] != "" && run.Total > 0 && strings.Contains(line, "to-chk") {
 						if f := 1 - float64(run.ToCheck)/float64(run.Total); f > frac {
 							frac = f
 						}
