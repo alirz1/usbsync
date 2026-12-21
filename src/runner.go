@@ -52,7 +52,12 @@ type Run struct {
 	CurDone     int64   `json:"curDone"`
 	Speed       float64 `json:"speed"`   // bytes/s, smoothed
 	EtaSecs     int     `json:"etaSecs"` // -1 unknown
-	Passes      int     `json:"passes"`
+	// IdleSecs: seconds since rsync last printed anything (0 while it is chatty).
+	// In checksum mode rsync prints nothing while it compares unchanged files, so
+	// a long idle time with a high ReadRate means "busy comparing", not "stuck".
+	IdleSecs int     `json:"idleSecs"`
+	ReadRate float64 `json:"readRate"` // bytes/s read by the rsync processes (from /proc)
+	Passes   int     `json:"passes"`
 
 	// results (for a dry run: what would happen)
 	NewFiles   int   `json:"newFiles"`
@@ -93,7 +98,8 @@ type Run struct {
 	curPass   int
 	cancelFn  func()
 	cancelled bool
-	pgid      int // process group of the rsync currently running for this run
+	pgid      int       // process group of the rsync currently running for this run
+	lastLine  time.Time // when rsync last wrote a line
 }
 
 type RunPair struct {
@@ -1352,6 +1358,7 @@ func (r *Runner) runRsync(run *Run, bin string, args []string, logf func(string,
 	pid := cmd.Process.Pid
 	r.update(func() {
 		run.pgid = pid
+		run.lastLine = time.Now()
 		run.cancelFn = func() {
 			syscall.Kill(-pid, syscall.SIGTERM)
 			syscall.Kill(-pid, syscall.SIGCONT) // a paused rsync must wake up to exit
@@ -1371,6 +1378,7 @@ func (r *Runner) runRsync(run *Run, bin string, args []string, logf func(string,
 		sc.Split(splitCRLF)
 		for sc.Scan() {
 			if line := sc.Text(); strings.TrimSpace(line) != "" {
+				r.update(func() { run.lastLine = time.Now() })
 				onLine(line)
 			}
 		}
@@ -1520,6 +1528,8 @@ func (r *Runner) watchTempFiles(run *Run, stop chan struct{}, recalc func()) {
 	t := time.NewTicker(time.Second)
 	defer t.Stop()
 	var curName, tmpPath string
+	var lastRead map[int]int64
+	var lastReadT time.Time
 	for {
 		select {
 		case <-stop:
@@ -1528,7 +1538,36 @@ func (r *Runner) watchTempFiles(run *Run, stop chan struct{}, recalc func()) {
 		}
 		r.mu.Lock()
 		shown, name, dest, size := run.Current, run.curRaw, run.curDest, run.CurSize
+		pgid, quiet, paused := run.pgid, time.Since(run.lastLine), run.Paused
 		r.mu.Unlock()
+		// Heartbeat: rsync prints nothing while it compares unchanged files
+		// (checksum mode reads both copies of every file). Report how long it has
+		// been quiet and how fast it is reading, and drop the stale speed/ETA.
+		if pgid > 0 && !paused {
+			cur := readBytesByGroup(pgid)
+			var rate float64
+			if lastRead != nil && !lastReadT.IsZero() {
+				var d int64
+				for p, v := range cur {
+					if old, ok := lastRead[p]; ok && v >= old {
+						d += v - old
+					} else if !ok {
+						d += v
+					}
+				}
+				rate = float64(d) / time.Since(lastReadT).Seconds()
+			}
+			lastRead, lastReadT = cur, time.Now()
+			r.update(func() {
+				run.ReadRate = rate
+				if quiet >= 5*time.Second {
+					run.IdleSecs = int(quiet.Seconds())
+					run.Speed, run.Rate, run.ETA, run.EtaSecs = 0, "", "", -1
+				} else {
+					run.IdleSecs = 0
+				}
+			})
+		}
 		if name == "" || dest == "" || size == 0 {
 			continue
 		}
@@ -1775,4 +1814,43 @@ func unreadableDirs(pp pairPaths, drive *Drive, skipSystem bool) ([]string, int)
 func lowPriorityOn() bool {
 	s := getSettings()
 	return s.LowPriority == nil || *s.LowPriority
+}
+
+// readBytesByGroup returns, per process in group pgid, the bytes it has read
+// (rchar from /proc/PID/io). Unreadable entries are skipped.
+func readBytesByGroup(pgid int) map[int]int64 {
+	out := map[int]int64{}
+	ents, err := os.ReadDir("/proc")
+	if err != nil {
+		return out
+	}
+	for _, e := range ents {
+		pid, err := strconv.Atoi(e.Name())
+		if err != nil {
+			continue
+		}
+		st, err := os.ReadFile("/proc/" + e.Name() + "/stat")
+		if err != nil {
+			continue
+		}
+		i := bytes.LastIndexByte(st, ')')
+		if i < 0 {
+			continue
+		}
+		f := strings.Fields(string(st[i+1:])) // state ppid pgrp ...
+		if len(f) < 3 || f[2] != strconv.Itoa(pgid) {
+			continue
+		}
+		io, err := os.ReadFile("/proc/" + e.Name() + "/io")
+		if err != nil {
+			continue
+		}
+		for _, ln := range strings.Split(string(io), "\n") {
+			if v, ok := strings.CutPrefix(ln, "rchar: "); ok {
+				n, _ := strconv.ParseInt(strings.TrimSpace(v), 10, 64)
+				out[pid] = n
+			}
+		}
+	}
+	return out
 }
