@@ -871,7 +871,7 @@ $("#hdrRun").onclick = () => setTab("activity");
 $("#hdrDont").onclick = e => {
   e.stopPropagation();
   const id = $("#hdrDont").dataset.id;
-  if (id) api("POST", "api/autorun/cancel", {id}).then(() => { toast("Won't start"); pollStatus(); }).catch(err => toast(err.message, true));
+  if (id) api("POST", "api/autorun/cancel", {all: true}).then(() => { toast("Won't start"); pollStatus(); }).catch(err => toast(err.message, true));
 };
 
 /* ---------------- direction ---------------- */

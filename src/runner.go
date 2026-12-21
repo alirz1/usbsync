@@ -167,6 +167,23 @@ func (r *Runner) poke() {
 	}
 }
 
+// jobBusy reports whether a real (non-preview) run of the job is running or queued.
+func (r *Runner) jobBusy(id string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, a := range r.active {
+		if a.JobID == id && !a.DryRun {
+			return true
+		}
+	}
+	for _, q := range r.queue {
+		if q.JobID == id && !q.DryRun {
+			return true
+		}
+	}
+	return false
+}
+
 func (r *Runner) enqueue(j *Job, dry bool, trigger string) (*Run, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()

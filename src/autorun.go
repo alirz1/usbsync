@@ -51,6 +51,21 @@ func cancelPending(id string) bool {
 	return false
 }
 
+// cancelAllPending cancels every waiting auto-start ("Don't start" in the
+// header means all of them, not just the first one in the list).
+func cancelAllPending() int {
+	autoMu.Lock()
+	defer autoMu.Unlock()
+	n := 0
+	for id, p := range pending {
+		close(p.cancel)
+		delete(pending, id)
+		log.Printf("auto-start of %q cancelled", p.JobName)
+		n++
+	}
+	return n
+}
+
 func cancelPendingForDrive(driveID string) {
 	autoMu.Lock()
 	defer autoMu.Unlock()
@@ -100,7 +115,7 @@ func onDrivePlugged(d Drive) {
 	}
 	var due []Job
 	for _, j := range snapshotJobs() {
-		if j.AutoRun && driveIsJobs(d, &j) {
+		if j.AutoRun && driveIsJobs(d, &j) && !runner.jobBusy(j.ID) {
 			due = append(due, j)
 		}
 	}
@@ -133,6 +148,19 @@ func onDrivePlugged(d Drive) {
 		body = fmt.Sprintf("Drive “%s” was plugged in. Sync jobs %s will start %s.", d.Name, strings.Join(names, ", "), when)
 	}
 	go func() {
+		// Only tell anyone if something is still going to start: the user may
+		// have pressed "Don't start" or switched auto-sync off in the meantime.
+		autoMu.Lock()
+		waiting := false
+		for _, p := range pending {
+			if p.DriveID == d.ID {
+				waiting = true
+			}
+		}
+		autoMu.Unlock()
+		if !waiting || getSettings().AutoRunOff {
+			return
+		}
 		if notes := sendAll(title, body); len(notes) > 0 {
 			log.Printf("drive plugged in notification: %s", strings.Join(notes, "; "))
 		}
@@ -153,7 +181,7 @@ func waitAndStart(p *pendingStart) {
 	delete(pending, p.ID)
 	autoMu.Unlock()
 	j, ok := findJob(p.JobID)
-	if !ok || !j.AutoRun {
+	if !ok || !j.AutoRun || getSettings().AutoRunOff {
 		return
 	}
 	present := false
@@ -172,9 +200,15 @@ func waitAndStart(p *pendingStart) {
 
 func handleCancelPending(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		ID string `json:"id"`
+		ID  string `json:"id"`
+		All bool   `json:"all"`
 	}
 	readJSON(r, &req)
+	if req.All {
+		cancelAllPending()
+		writeJSON(w, 200, map[string]any{"ok": true})
+		return
+	}
 	if !cancelPending(req.ID) {
 		errJSON(w, 404, "Nothing waiting with that id.")
 		return

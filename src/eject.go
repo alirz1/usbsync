@@ -298,7 +298,9 @@ func handleEjectAccount(w http.ResponseWriter, r *http.Request) {
 // afterRun: optional automatic eject, then the finished-sync notification.
 func afterRun(run *Run) {
 	note := ""
-	if !run.DryRun && run.State != "cancelled" && run.job != nil && getSettings().AutoEject {
+	// Only eject after a clean finish: success or warning. A failed or
+	// cancelled run leaves the drive mounted so it can be inspected or retried.
+	if !run.DryRun && (run.State == "success" || run.State == "warning") && run.job != nil && getSettings().AutoEject {
 		note = autoEject(run)
 	}
 	notifyRun(run, note)
