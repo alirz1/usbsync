@@ -1728,7 +1728,7 @@ function activeCard(a) {
       <span><b>${fmtBytes(a.bytes)}</b>${known ? ` of ${fmtBytes(a.toCopyBytes)}` : ""} ${a.dryRun ? "checked" : "copied"}</span>
       ${files}${speed ? `<span><b>${esc(speed)}</b></span>` : ""}
       ${a.paused ? '<span class="hint">Paused — press Resume to continue where it stopped</span>' : idle ? `<span class="hint">Comparing files — no new file to copy for ${a.idleSecs}s${a.readRate > 1e5 ? `, reading ${fmtBytes(a.readRate)}/s` : " (disk looks idle)"}</span>` : known ? `<span>${fmtEta(a.etaSecs)}</span>` : a.eta ? `<span>ETA <b>${esc(a.eta)}</b></span>` : ""}
-      ${!known && !a.dryRun ? `<span class="hint">${a.passes > 1 ? "(% and ETA are for this part only in checksum mode; GB copied is the total so far)" : "(% is approximate in checksum mode)"}</span>` : ""}</div>
+      ${!known && !a.dryRun ? `<span class="hint">(overall % is approximate in checksum mode)</span>` : ""}</div>
     ${a.current ? `<div class="curfile"><div class="cur">${esc(a.current)}</div>
       ${a.curSize > 1048576 ? `<div class="prog small"><i style="width:${curPct}%"></i></div><div class="hint">${fmtBytes(a.curDone)} of ${fmtBytes(a.curSize)} · ${curPct}%</div>` : ""}</div>` : ""}
     <div class="livecounts">

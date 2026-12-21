@@ -1100,7 +1100,19 @@ func (r *Runner) execute(run *Run) {
 				} else {
 					// no pre-scan (checksum mode): fall back to rsync's numbers
 					run.Bytes = max(run.Bytes, passBase+passBytes)
-					run.Percent, _ = strconv.Atoi(m[2])
+					// rsync's own % only counts bytes copied, so it sits still while
+					// unchanged files are compared. Files checked (to-chk) keeps moving;
+					// use whichever is further along, spread over the parts of the run.
+					frac := float64(atoi64(m[2])) / 100
+					if m[6] != "" && run.Total > 0 {
+						if f := 1 - float64(run.ToCheck)/float64(run.Total); f > frac {
+							frac = f
+						}
+					}
+					np := max(len(passes), 1)
+					if p := int((float64(curPass) + frac) / float64(np) * 100); p > run.Percent {
+						run.Percent = min(p, 99)
+					}
 				}
 			})
 			return
